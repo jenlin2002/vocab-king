@@ -414,7 +414,9 @@ document.addEventListener('click', async e => {
   if(window.Cards) Cards.addWrong(z.qs.filter((q, i) => !isRight(id, q, z.answers[i])).map(q => cardData(q.w)));   // 答錯的字自動加入「錯題」字卡
   clearDraft(id);
   renderTabs(); drawQuiz(id); window.scrollTo({ top: 0, behavior: 'smooth' });
-  if(window.Points){ try{ Points.earn({ name, label, mode: z.def.name, correct: z.score, total: z.qs.length }); }catch(err){} }
+  // wrong：第一次答錯的字（apple 蘋果｜…），首頁「📅 每日紀錄」看得到（2026-12-06）
+  const wrongW = [...new Set(z.qs.filter((q, i) => !isRight(id, q, z.answers[i])).map(q => q.w.w + (q.w.zh ? ' ' + String(q.w.zh).split(/[；;，,]/)[0] : '')))].join('｜').slice(0, 300);
+  if(window.Points){ try{ Points.earn({ name, label, mode: z.def.name, correct: z.score, total: z.qs.length, wrong: wrongW }); }catch(err){} }
   if(name !== 'PARENT'){
     const details = z.qs.map((q, i) => ({ q: q.w.zh, picked: z.answers[i], correct: q.w.w, isCorrect: isRight(id, q, z.answers[i]) }));
     await postSheet({ name, week: label, mode: z.def.name, score: z.score, total: z.qs.length, percent: Math.round(z.score / z.qs.length * 100), details });
