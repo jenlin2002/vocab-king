@@ -102,6 +102,7 @@
   <div id="view" data-dict-quiz-only></div>
   <div class="note">單字清單依生活常見用字整理；中文解釋、例句、對話與語音都是自己編寫與合成；單字照片來自 Pexels（免費授權，出處見 img/words 各資料夾的 PHOTO-CREDITS.md），沒有照片的單字用示意 emoji。</div>
 </div>
+<script src="/english-quiz/vocab/match.js?v=20261212a"></script>
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -184,7 +185,40 @@ function buildQuizzes(){
 function renderTabs(){
   const mk = (id, name, extra) => `<button class="tab${tab === id ? ' on' : ''}" data-tab="${id}">${name}${extra || ''}</button>`;
   $('#tabsL').innerHTML = (T.scene ? mk('scene', '🗺️ 場景圖') : '') + mk('cards', '🔤 圖解單字', `<small>${T.words.length}</small>`) + mk('dialogue', '💬 情境對話');
-  $('#tabsQ').innerHTML = QUIZ_DEF.map(d => mk(d.id, d.name, QZ[d.id].sent ? '<small>✓</small>' : '')).join('');
+  $('#tabsQ').innerHTML = QUIZ_DEF.map(d => mk(d.id, d.name, QZ[d.id].sent ? '<small>✓</small>' : '')).join('') +
+    (window.VMatch ? mk('match', '🧩 單字配對', M && M.sent() ? '<small>✓</small>' : '') : '');
+}
+
+// ---- 單字配對（2026-12-12，共用 /english-quiz/vocab/match.js）：中英小方塊打亂、點兩個配成一對；每盤確認交卷 → 訂正到全對 → 送出成績 ----
+//   點數 label「Vocab｜主題・單字配對」：送出成績時記第一次的分數，有訂正再補送 1 點；試算表記一筆（mode 單字配對）；配錯的字加進「錯題」字卡。
+let M = null;
+function drawMatch(){
+  if(!M) M = VMatch.create({
+    words: T.words.map(w => ({ en: w.w, zh: w.zh })), per: 8,
+    draftKey: 'vocabMatch:' + tid + ':' + (student() || '-'), tester: canSkipFix,
+    doneHtml: () => '<a class="exit-link" href="index.html">↩ 回圖解單字目錄</a>',
+    onSubmit: res => {
+      const name = student(), label = quizLabel();
+      setTimeout(renderTabs, 0);   // 分頁打勾（等配對狀態變成已送出）
+      if(!name) return '還沒登入，成績沒有記錄、沒有記點。';
+      const byEn = en => T.words.find(w => w.w === en);
+      if(window.Cards && res.wrong.length) Cards.addWrong(res.wrong.map(x => byEn(x.en)).filter(Boolean).map(cardData));
+      const wrongW = res.wrong.map(x => x.en + ' ' + String(x.zh).split(/[；;，,]/)[0]).join('｜').slice(0, 300);
+      if(window.Points){ try{
+        Points.earn({ name, label: label + '・單字配對', mode: '單字配對', correct: res.right, total: res.total, wrong: wrongW });
+        if(res.wrong.length) setTimeout(() => { try{ Points.earn({ name, label: label + '・單字配對', mode: '訂正完成', kind: 'fix-bonus', correct: 1, total: 1 }); }catch(err){} }, 2500);
+      }catch(err){} }
+      if(name !== 'PARENT'){
+        postSheet({ name, week: label, mode: '單字配對', score: res.right, total: res.total, percent: Math.round(res.right / res.total * 100),
+          details: res.ok.concat(res.wrong).map(x => ({ q: x.zh, picked: res.wrong.includes(x) ? '（第一次配錯）' : x.en, correct: x.en, isCorrect: !res.wrong.includes(x) })) });
+        if(res.wrong.length) setTimeout(() => postSheet({ name, week: label, mode: '單字配對【全部訂正完成】補送 1 點', score: 1, total: 1, percent: 100,
+          details: [{ q: '配錯的 ' + res.wrong.length + ' 個字全部訂正完成', picked: '', correct: '', isCorrect: true }] }), 1200);
+      }
+      return '成績與點數已送出' + (res.wrong.length ? '，錯誤全部訂正完畢補送 1 點。' : '。');
+    }
+  });
+  $('#view').innerHTML = `<h2 style="margin:16px 0 0;font-size:18px">🧩 單字配對　<small style="color:var(--soft);font-weight:400">英文和中文配成一對，共 ${T.words.length} 個字</small></h2><div id="vmBox"></div>`;
+  M.mount($('#vmBox'));
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('.tab');
@@ -198,6 +232,7 @@ function renderView(){
   if(tab === 'scene') return drawScene();
   if(tab === 'cards') return drawCards();
   if(tab === 'dialogue') return drawDialogue();
+  if(tab === 'match') return drawMatch();
   drawQuiz(tab);
 }
 
@@ -289,7 +324,7 @@ function norm(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
 function locked(z, i){ return z.status === 'graded' || (z.status === 'fixing' && !z.fixing.has(i)); }
 function canSkipFix(){ const n = student().toUpperCase(); return n === 'TEST' || n === 'PARENT'; }
 function wrongIdx(id){ const z = QZ[id]; return z.qs.map((q, i) => i).filter(i => !isRight(id, z.qs[i], z.answers[i])); }
-function anyPending(){ return QUIZ_DEF.some(d => QZ[d.id].pending); }
+function anyPending(){ return QUIZ_DEF.some(d => QZ[d.id].pending) || !!(M && M.mustStay()); }
 function fixBarHtml(id){
   const z = QZ[id];
   if(z.skipped) return '<div class="fixbar done">🚪 已解除訂正限制（測試／家長帳號），可以離開：<a class="exit-link" href="index.html">↩ 回圖解單字目錄</a><a class="exit-link" href="https://jenlin2002.github.io/">🏠 回主頁面</a></div>';
@@ -377,6 +412,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('a[href]'); if(!a || a.getAttribute('href').charAt(0) === '#') return;
   e.preventDefault(); e.stopImmediatePropagation();
   const names = QUIZ_DEF.filter(d => QZ[d.id].pending).map(d => d.name).join('、');
+  if(!names){ alert('「🧩 單字配對」還沒完成，先把每一盤都配對正確（錯的要訂正），再按「📤 送出成績」才能離開喔！'); return; }
   alert('「' + names + '」還有錯題，先按「訂正錯誤」訂正完才能離開喔！');
 }, true);
 window.addEventListener('beforeunload', e => { if(anyPending()){ e.preventDefault(); e.returnValue = ''; } });
@@ -466,7 +502,7 @@ function showWho(){ const n = student(); $('#who').textContent = n ? '登入者�
 function init(){
   document.title = '圖解單字｜' + T.title + ' ' + T.titleEn;
   $('#h1').textContent = T.emoji + ' ' + T.title + '　' + T.titleEn;
-  $('#sub').textContent = '共 ' + T.words.length + ' 個單字・1 段情境對話・3 種測驗';
+  $('#sub').textContent = '共 ' + T.words.length + ' 個單字・1 段情境對話・' + (window.VMatch ? 4 : 3) + ' 種測驗';
   if(T.scene) tab = 'scene';
   buildQuizzes(); restoreDraft(); renderTabs(); renderView(); showWho(); setInterval(showWho, 1500);
 }
