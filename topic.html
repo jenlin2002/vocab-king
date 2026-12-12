@@ -99,7 +99,7 @@
   <div id="who"></div>
   <div class="grp"><div class="lbl">學習</div><div class="tabs" id="tabsL"></div></div>
   <div class="grp"><div class="lbl">測驗</div><div class="tabs" id="tabsQ"></div></div>
-  <div id="view"></div>
+  <div id="view" data-dict-quiz-only></div>
   <div class="note">單字清單依生活常見用字整理；中文解釋、例句、對話與語音都是自己編寫與合成；單字照片來自 Pexels（免費授權，出處見 img/words 各資料夾的 PHOTO-CREDITS.md），沒有照片的單字用示意 emoji。</div>
 </div>
 <script>
@@ -476,6 +476,7 @@ s.onload = () => { T = window.TOPIC; init(); };
 s.onerror = () => { $('#h1').textContent = '找不到這個主題'; };
 document.head.appendChild(s);
 </script>
+<script src="/dict/dict.js?v=20261212a"></script>
 <script src="points.js"></script>
 <script src="/cards/cards.js?v=20261117a"></script>
 </body>
