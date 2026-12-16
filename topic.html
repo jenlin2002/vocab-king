@@ -320,8 +320,10 @@ function norm(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
 // 送出成績 → 自動對答案（答對綠、答錯紅，標出正解）→ 有錯題時上方「✏️ 訂正錯誤」：答對的題目鎖住、錯題清空重答 →「送出訂正」再對答案，
 // 直到全對；全部訂正完成補送 1 點（Points.earn kind:'fix-bonus'）。還有錯題沒訂正完不能離開這一頁（測試帳號 TEST、家長可「立即離開」）。
 // 點數只算第一次作答；試算表每次訂正記一筆，mode 加「【第 N 次訂正】」，全部訂正完成另記「【全部訂正完成】補送 1 點」。
-// 做到一半可「💾 暫存」（作答時也自動暫存），下次打開同一個主題自動接續。z.status：open 作答中、graded 已對答案、fixing 訂正中。
-function locked(z, i){ return z.status === 'graded' || (z.status === 'fixing' && !z.fixing.has(i)); }
+// 做到一半可「💾 暫存」（作答時也自動暫存），下次打開同一個主題自動接續。z.status：open 作答中、graded 已對答案、fixing 訂正中、ready 全對待送出、done 已送出成績。
+// 2026-12-16（使用者要求全站和單字配對一樣）：「✅ 確認交卷」只對答案（不記點、不送試算表）→ 訂正到全對 →「📤 送出成績」才記點（第一次的分數）、
+//   寫試算表（第一次的作答）、有訂正再補送 1 點；每次訂正不另送試算表。交卷後到送出成績前不能離開。上面「點數只算第一次…每次訂正記一筆」以這段為準。
+function locked(z, i){ return z.status === 'graded' || z.status === 'ready' || z.status === 'done' || (z.status === 'fixing' && !z.fixing.has(i)); }
 function canSkipFix(){ const n = student().toUpperCase(); return n === 'TEST' || n === 'PARENT'; }
 function wrongIdx(id){ const z = QZ[id]; return z.qs.map((q, i) => i).filter(i => !isRight(id, z.qs[i], z.answers[i])); }
 function anyPending(){ return QUIZ_DEF.some(d => QZ[d.id].pending) || !!(M && M.mustStay()); }
@@ -331,7 +333,8 @@ function fixBarHtml(id){
   const exit = canSkipFix() ? '<button type="button" class="exit" data-exit>🚪 立即離開</button>' : '';
   if(z.status === 'fixing') return `<div class="fixbar"><button type="button" disabled>✏️ 第 ${z.round} 次訂正中</button><span>把 <b>${z.fixing.size} 題</b>黃色框的題目重新作答，完成後按下方「送出訂正」。錯題全部訂正完畢再另加補送 <b>1 點</b>。</span>${exit}</div>`;
   if(z.status === 'graded' && z.pending) return `<div class="fixbar"><button type="button" data-fix>✏️ 訂正錯誤</button><span>還有 <b>${wrongIdx(id).length} 題</b>錯誤（紅色）。按「訂正錯誤」重新作答，<b>錯誤全部訂正完畢再另加補送 1 點</b>；訂正完才能離開這一頁。</span>${exit}</div>`;
-  if(z.status === 'graded' && z.round > 0) return `<div class="fixbar done">🎉 錯題全部訂正完成（訂正 ${z.round} 次）！補送 <b>1 點</b>。</div>`;
+  if(z.status === 'ready') return `<div class="fixbar"><span>${z.round ? '🎉 錯題全部訂正完成！' : '🎉 全對！'}第一次答對 <b>${z.score} / ${z.qs.length}</b>。按下方「📤 送出成績」才會記點數${z.round ? '（再補送 1 點）' : ''}；送出前不能離開這一頁。</span>${exit}</div>`;
+  if(z.status === 'done') return `<div class="fixbar done">✅ 成績已送出：第一次答對 <b>${z.score} / ${z.qs.length}</b>${z.round ? `，錯題訂正 ${z.round} 次，補送 <b>1 點</b>` : ''}。</div>`;
   return '';
 }
 function drawQuiz(id){
@@ -354,11 +357,12 @@ function drawQuiz(id){
     const fx = z.status === 'fixing' && z.fixing.has(i) ? ' fixing' : '';
     return `<div class="q${fx}" id="q${i}"><div><span class="qn">${i + 1}.</span>${head}</div>${inner}<div class="fb" id="fb${i}"></div></div>`;
   }).join('');
-  const btn = z.status === 'open' ? '送出成績' : z.status === 'fixing' ? '送出訂正'
+  const btn = z.status === 'open' ? '✅ 確認交卷' : z.status === 'fixing' ? '送出訂正' : z.status === 'ready' ? '📤 送出成績'
+    : z.status === 'graded' ? '已交卷（第一次 ' + z.score + ' / ' + z.qs.length + '）'
     : '已送出成績（' + z.score + ' / ' + z.qs.length + '）' + (z.round ? '・已訂正' : '');
   const draft = z.status === 'open' ? `<button type="button" class="ghost" id="draftSave">💾 暫存</button>` : '';
   $('#view').innerHTML = `<h2 style="margin:16px 0 0;font-size:18px">${def.name}　<small style="color:var(--soft);font-weight:400">${def.desc}，共 ${z.qs.length} 題</small></h2>` + fixBarHtml(id) + body +
-    `<div class="sub-bar"><button class="go" id="go"${z.status === 'graded' ? ' disabled' : ''}>${btn}</button>${draft}<span class="st" id="st">${z.status === 'open' ? esc(draftMsg) : ''}</span></div>`;
+    `<div class="sub-bar"><button class="go" id="go"${z.status === 'graded' || z.status === 'done' ? ' disabled' : ''}>${btn}</button>${draft}<span class="st" id="st">${z.status === 'open' ? esc(draftMsg) : ''}</span></div>`;
   if(z.status !== 'open') markResult(id);
 }
 document.addEventListener('click', e => {
@@ -397,7 +401,7 @@ function postSheet(body){
 function quizLabel(){ return 'Vocab｜' + T.title + ' ' + T.titleEn; }
 document.addEventListener('click', e => {
   if(e.target.closest('[data-exit]')){
-    QUIZ_DEF.forEach(d => { const z = QZ[d.id]; if(z.pending || z.status === 'fixing'){ z.pending = false; z.skipped = true; if(z.status === 'fixing') z.status = 'graded'; } });
+    QUIZ_DEF.forEach(d => { const z = QZ[d.id]; if(z.pending || z.status === 'fixing' || z.status === 'ready'){ z.pending = false; z.skipped = true; if(z.status === 'fixing' || z.status === 'ready') z.status = 'graded'; } });
     QZ[tab].skipped = true; drawQuiz(tab); return;
   }
   if(!e.target.closest('[data-fix]')) return;
@@ -413,13 +417,13 @@ document.addEventListener('click', e => {
   e.preventDefault(); e.stopImmediatePropagation();
   const names = QUIZ_DEF.filter(d => QZ[d.id].pending).map(d => d.name).join('、');
   if(!names){ alert('「🧩 單字配對」還沒完成，先把每一盤都配對正確（錯的要訂正），再按「📤 送出成績」才能離開喔！'); return; }
-  alert('「' + names + '」還有錯題，先按「訂正錯誤」訂正完才能離開喔！');
+  alert('「' + names + '」還沒完成：有錯題要先按「訂正錯誤」訂正，全對後按「📤 送出成績」才能離開喔！');
 }, true);
 window.addEventListener('beforeunload', e => { if(anyPending()){ e.preventDefault(); e.returnValue = ''; } });
 
 document.addEventListener('click', async e => {
   if(!e.target.closest('#go')) return;
-  const id = tab, z = QZ[id]; if(!z || z.status === 'graded') return;
+  const id = tab, z = QZ[id]; if(!z || z.status === 'graded' || z.status === 'done') return;
   const name = student();
   if(!name){ alert('請先登入（在「你是誰？」選名字並輸入 PIN），成績才會記在你的名下'); return; }
   const label = quizLabel();
@@ -427,43 +431,47 @@ document.addEventListener('click', async e => {
     const idx = Array.from(z.fixing);
     const left = idx.filter(i => !String(z.answers[i]).trim()).length;
     if(left){ alert('還有 ' + left + ' 題訂正的題目沒作答'); return; }
-    const okN = idx.filter(i => isRight(id, z.qs[i], z.answers[i])).length;
+    // 訂正不另外送試算表（和單字配對一樣）；全對後等「送出成績」
+    z.fixing = new Set();
+    z.status = wrongIdx(id).length ? 'graded' : 'ready';
+    renderTabs(); drawQuiz(id); window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  if(z.status === 'ready'){   // 送出成績：第一次的分數記點、寫試算表；有訂正再補送 1 點
+    const first = z.firstAns || z.answers;
+    const wrongW = [...new Set(z.qs.filter((q, i) => !isRight(id, q, first[i])).map(q => q.w.w + (q.w.zh ? ' ' + String(q.w.zh).split(/[；;，,]/)[0] : '')))].join('｜').slice(0, 300);
+    if(window.Points){ try{ Points.earn({ name, label, mode: z.def.name, correct: z.score, total: z.qs.length, wrong: wrongW }); }catch(err){} }
     if(name !== 'PARENT'){
-      const details = idx.map(i => ({ q: z.qs[i].w.zh, picked: z.answers[i], correct: z.qs[i].w.w, isCorrect: isRight(id, z.qs[i], z.answers[i]) }));
-      postSheet({ name, week: label, mode: z.def.name + '【第 ' + z.round + ' 次訂正】', score: okN, total: idx.length, percent: Math.round(okN / idx.length * 100), details });
+      const details = z.qs.map((q, i) => ({ q: q.w.zh, picked: first[i], correct: q.w.w, isCorrect: isRight(id, q, first[i]) }));
+      postSheet({ name, week: label, mode: z.def.name, score: z.score, total: z.qs.length, percent: Math.round(z.score / z.qs.length * 100), details });
     }
-    z.status = 'graded'; z.fixing = new Set();
-    z.pending = wrongIdx(id).length > 0;
-    if(!z.pending){
+    if(z.round > 0) setTimeout(() => {
       if(name !== 'PARENT') postSheet({ name, week: label, mode: z.def.name + '【全部訂正完成】補送 1 點', score: 1, total: 1, percent: 100,
         details: [{ q: '錯題全部訂正完成（共訂正 ' + z.round + ' 次）', picked: '', correct: '', isCorrect: true }] });
       if(window.Points){ try{ Points.earn({ name, label: label + '・' + z.def.name, mode: '訂正完成', kind: 'fix-bonus', correct: 1, total: 1 }); }catch(err){} }
-    }
+    }, 2500);
+    z.status = 'done'; z.pending = false;
     renderTabs(); drawQuiz(id); window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
   const left = z.answers.filter(a => !String(a).trim()).length;
-  if(left){ alert('「' + z.def.name + '」還有 ' + left + ' 題沒作答，請先完成再送出成績'); return; }
-  z.sent = true; z.status = 'graded';
+  if(left){ alert('「' + z.def.name + '」還有 ' + left + ' 題沒作答，請先完成再交卷'); return; }
+  z.sent = true;
   z.score = z.qs.filter((q, i) => isRight(id, q, z.answers[i])).length;
-  z.pending = z.score < z.qs.length;
+  z.firstAns = z.answers.slice();
+  z.status = z.score < z.qs.length ? 'graded' : 'ready';
+  z.pending = true;   // 交卷後到送出成績前不能離開
   if(window.Cards) Cards.addWrong(z.qs.filter((q, i) => !isRight(id, q, z.answers[i])).map(q => cardData(q.w)));   // 答錯的字自動加入「錯題」字卡
   clearDraft(id);
   renderTabs(); drawQuiz(id); window.scrollTo({ top: 0, behavior: 'smooth' });
-  // wrong：第一次答錯的字（apple 蘋果｜…），首頁「📅 每日紀錄」看得到（2026-12-06）
-  const wrongW = [...new Set(z.qs.filter((q, i) => !isRight(id, q, z.answers[i])).map(q => q.w.w + (q.w.zh ? ' ' + String(q.w.zh).split(/[；;，,]/)[0] : '')))].join('｜').slice(0, 300);
-  if(window.Points){ try{ Points.earn({ name, label, mode: z.def.name, correct: z.score, total: z.qs.length, wrong: wrongW }); }catch(err){} }
-  if(name !== 'PARENT'){
-    const details = z.qs.map((q, i) => ({ q: q.w.zh, picked: z.answers[i], correct: q.w.w, isCorrect: isRight(id, q, z.answers[i]) }));
-    await postSheet({ name, week: label, mode: z.def.name, score: z.score, total: z.qs.length, percent: Math.round(z.score / z.qs.length * 100), details });
-  }
   const todo = QUIZ_DEF.filter(d => !QZ[d.id].sent).map(d => {
     const n = QZ[d.id].answers.filter(a => !String(a).trim()).length;
-    return n ? d.name + '還有 ' + n + ' 題沒作答' : d.name + '已作答完，還沒按「送出成績」';
+    return n ? d.name + '還有 ' + n + ' 題沒作答' : d.name + '已作答完，還沒按「確認交卷」';
   });
-  let msg = '「' + z.def.name + '」已送出成績：' + z.score + ' / ' + z.qs.length + ' 題答對（畫面已標出正確答案）。';
-  if(z.pending) msg += '\n\n有 ' + (z.qs.length - z.score) + ' 題錯了，按上方「✏️ 訂正錯誤」訂正，全部訂正完再補送 1 點！';
-  msg += todo.length ? '\n\n還有測驗沒完成：\n' + todo.join('\n') : '\n\n三個測驗都送出了，太棒了！';
+  let msg = '「' + z.def.name + '」已交卷：' + z.score + ' / ' + z.qs.length + ' 題答對（畫面已標出正確答案）。';
+  if(z.status === 'graded') msg += '\n\n有 ' + (z.qs.length - z.score) + ' 題錯了，按上方「✏️ 訂正錯誤」訂正，全部訂正完再按「📤 送出成績」記點數（再補送 1 點）！';
+  else msg += '\n\n全對！按下方「📤 送出成績」才會記點數。';
+  msg += todo.length ? '\n\n還有測驗沒完成：\n' + todo.join('\n') : '\n\n三個測驗都交卷了，記得每個都要按「📤 送出成績」！';
   setTimeout(() => alert(msg), 50);
 });
 
@@ -512,7 +520,7 @@ s.onload = () => { T = window.TOPIC; init(); };
 s.onerror = () => { $('#h1').textContent = '找不到這個主題'; };
 document.head.appendChild(s);
 </script>
-<script src="/dict/dict.js?v=20261212a"></script>
+<script src="/dict/dict.js?v=20261216a"></script>
 <script src="points.js"></script>
 <script src="/cards/cards.js?v=20261117a"></script>
 </body>
